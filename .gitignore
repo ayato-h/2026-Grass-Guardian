@@ -1,0 +1,22 @@
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+
+# macOS / editor files
+.DS_Store
+.vscode/
+.idea/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+pip-wheel-metadata/
+
+# Test and coverage output
+.pytest_cache/
+.coverage
+htmlcov/

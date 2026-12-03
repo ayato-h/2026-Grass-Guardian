@@ -1,0 +1,115 @@
+name: GitHub Grass Guardian
+
+on:
+  schedule:
+    # GitHub Actions schedules use UTC. These are 17:00 and 22:00 in Japan.
+    - cron: "0 8 * * *"
+    - cron: "0 13 * * *"
+  workflow_dispatch:
+    inputs:
+      slot:
+        description: Reminder time label
+        type: choice
+        options:
+          - "17"
+          - "22"
+        default: "17"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check today's contributions and send reminder if needed
+        env:
+          GITHUB_TOKEN: ${{ secrets.GRASS_GITHUB_TOKEN }}
+          GMAIL_ADDRESS: ${{ secrets.GMAIL_ADDRESS }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          TO_EMAIL: ${{ secrets.TO_EMAIL }}
+          SCHEDULE: ${{ github.event.schedule }}
+          MANUAL_SLOT: ${{ inputs.slot }}
+        run: |
+          python - <<'PY'
+          import os
+          import smtplib
+          import ssl
+          import sys
+          from datetime import datetime, time, timedelta, timezone
+          from email.message import EmailMessage
+          from zoneinfo import ZoneInfo
+          from urllib.error import HTTPError, URLError
+          from urllib.request import Request, urlopen
+          import json
+
+          token = os.environ.get("GITHUB_TOKEN", "")
+          gmail_address = os.environ.get("GMAIL_ADDRESS", "")
+          gmail_password = os.environ.get("GMAIL_APP_PASSWORD", "")
+          to_email = os.environ.get("TO_EMAIL", "")
+          schedule = os.environ.get("SCHEDULE", "")
+          slot = "17" if schedule == "0 8 * * *" else "22" if schedule == "0 13 * * *" else os.environ.get("MANUAL_SLOT", "17")
+
+          missing = [name for name, value in {
+              "GRASS_GITHUB_TOKEN": token,
+              "GMAIL_ADDRESS": gmail_address,
+              "GMAIL_APP_PASSWORD": gmail_password,
+              "TO_EMAIL": to_email,
+          }.items() if not value]
+          if missing:
+              sys.exit("Missing repository secrets: " + ", ".join(missing))
+
+          jst = ZoneInfo("Asia/Tokyo")
+          now = datetime.now(jst)
+          start = datetime.combine(now.date(), time.min, tzinfo=jst).astimezone(timezone.utc)
+          end = (datetime.combine(now.date() + timedelta(days=1), time.min, tzinfo=jst) - timedelta(milliseconds=1)).astimezone(timezone.utc)
+          query = """
+          query($from: DateTime!, $to: DateTime!) {
+            viewer {
+              login
+              contributionsCollection(from: $from, to: $to) {
+                contributionCalendar { totalContributions }
+              }
+            }
+          }
+          """
+          payload = json.dumps({"query": query, "variables": {"from": start.isoformat(), "to": end.isoformat()}}).encode()
+          request = Request("https://api.github.com/graphql", data=payload, headers={
+              "Authorization": f"Bearer {token}",
+              "Content-Type": "application/json",
+              "User-Agent": "GitHub-Grass-Guardian",
+          })
+          try:
+              with urlopen(request, timeout=30) as response:
+                  result = json.load(response)
+          except (HTTPError, URLError) as error:
+              sys.exit(f"GitHub API request failed: {error}")
+          if result.get("errors") or not result.get("data", {}).get("viewer"):
+              sys.exit("GitHub GraphQL error: " + json.dumps(result.get("errors", result), ensure_ascii=False))
+
+          viewer = result["data"]["viewer"]
+          user = viewer["login"]
+          count = viewer["contributionsCollection"]["contributionCalendar"]["totalContributions"]
+          print(f"User: {user}; date: {now.date()}; contributions: {count}")
+          if count > 0:
+              print("Contribution found; no email sent.")
+              sys.exit(0)
+
+          message = EmailMessage()
+          message["From"] = gmail_address
+          message["To"] = to_email
+          message["Subject"] = f"🌱 GitHubの草を生やそう！ ({slot}:00)"
+          message.set_content(
+              f"{user} さん\n\n"
+              "今日はまだGitHubのContributionが確認できていません！\n\n"
+              "忘れないうちにコミットしてPushしよう！\n\n"
+              f"GitHub: https://github.com/{user}\n\n"
+              f"確認日時: {now.date()} {slot}:00（日本時間）\n\n"
+              "※Contributionの反映には時間がかかる場合があります。\n"
+              "※GitHubにContributionとして表示される条件も確認してください。\n"
+          )
+          with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=ssl.create_default_context()) as smtp:
+              smtp.login(gmail_address, gmail_password)
+              smtp.send_message(message)
+          print("Reminder email sent.")
+          PY
