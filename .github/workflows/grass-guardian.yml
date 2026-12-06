@@ -2,15 +2,18 @@ name: GitHub Grass Guardian
 
 on:
   schedule:
-    # UTC 08:00 = 日本時間17:00、UTC 13:00 = 日本時間22:00
-    - cron: "0 8 * * *"
-    - cron: "0 13 * * *"
+    # Retry every 10 minutes from :05 to :55 JST, avoiding the busiest top of the hour.
+    # UTC 05 = JST 14, UTC 08 = JST 17, UTC 13 = JST 22.
+    - cron: "5,15,25,35,45,55 5 * * *"
+    - cron: "5,15,25,35,45,55 8 * * *"
+    - cron: "5,15,25,35,45,55 13 * * *"
   workflow_dispatch:
     inputs:
       slot:
         description: Reminder time label
         type: choice
         options:
+          - "14"
           - "17"
           - "22"
         default: "17"
@@ -23,20 +26,68 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-
       - name: Install dependencies
         run: python -m pip install -r requirements.txt
 
+      - name: Determine Japan time slot
+        id: slot
+        env:
+          SCHEDULE: ${{ github.event.schedule }}
+          MANUAL_SLOT: ${{ inputs.slot }}
+        run: |
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          import os
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+
+          schedule = os.environ.get("SCHEDULE", "")
+          if schedule:
+              hour_utc = int(schedule.split()[1])
+              slot = {5: "14", 8: "17", 13: "22"}.get(hour_utc)
+              if slot is None:
+                  raise SystemExit(f"Unexpected scheduled UTC hour: {hour_utc}")
+          else:
+              slot = os.environ.get("MANUAL_SLOT") or "17"
+
+          today_jst = datetime.now(ZoneInfo("Asia/Tokyo")).date().isoformat()
+          print(f"slot={slot}")
+          print(f"jst_date={today_jst}")
+          PY
+
+      - name: Prepare reminder state
+        if: github.event_name == 'schedule'
+        run: mkdir -p .guardian-state
+
+      - name: Restore reminder state
+        id: reminder-state
+        if: github.event_name == 'schedule'
+        uses: actions/cache/restore@v4
+        with:
+          path: .guardian-state
+          key: grass-guardian-${{ steps.slot.outputs.jst_date }}-${{ steps.slot.outputs.slot }}
+
       - name: Check today's contributions and notify if needed
+        id: run-guardian
+        if: github.event_name != 'schedule' || steps.reminder-state.outputs.cache-hit != 'true'
         env:
           GRASS_GITHUB_TOKEN: ${{ secrets.GRASS_GITHUB_TOKEN }}
           GMAIL_ADDRESS: ${{ secrets.GMAIL_ADDRESS }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           TO_EMAIL: ${{ secrets.TO_EMAIL }}
-          SCHEDULE: ${{ github.event.schedule }}
+          REMINDER_SLOT: ${{ steps.slot.outputs.slot }}
           MANUAL_SLOT: ${{ inputs.slot }}
         run: python guardian.py
+
+      - name: Mark scheduled slot complete
+        if: github.event_name == 'schedule' && steps.run-guardian.outcome == 'success' && steps.reminder-state.outputs.cache-hit != 'true'
+        run: touch .guardian-state/complete
+
+      - name: Save reminder state
+        if: github.event_name == 'schedule' && steps.run-guardian.outcome == 'success' && steps.reminder-state.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .guardian-state
+          key: grass-guardian-${{ steps.slot.outputs.jst_date }}-${{ steps.slot.outputs.slot }}

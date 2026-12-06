@@ -85,12 +85,7 @@ def main():
     require_config()
     tz = ZoneInfo(TIMEZONE)
     now = datetime.now(tz)
-    schedule = os.getenv("SCHEDULE", "")
-    slot = (
-        "17" if schedule == "0 8 * * *"
-        else "22" if schedule == "0 13 * * *"
-        else os.getenv("MANUAL_SLOT", "17")
-    )
+    slot = os.getenv("REMINDER_SLOT") or os.getenv("MANUAL_SLOT", "17")
 
     user, count = get_today_contributions(now.date(), TIMEZONE)
     print(f"User: {user}; date: {now.date()}; contributions: {count}")
