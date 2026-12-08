@@ -2,11 +2,13 @@ name: GitHub Grass Guardian
 
 on:
   schedule:
-    # Retry every 10 minutes from :05 to :55 JST, avoiding the busiest top of the hour.
-    # UTC 05 = JST 14, UTC 08 = JST 17, UTC 13 = JST 22.
-    - cron: "5,15,25,35,45,55 5 * * *"
-    - cron: "5,15,25,35,45,55 8 * * *"
-    - cron: "5,15,25,35,45,55 13 * * *"
+    # Explicitly use Japan time: retry every 10 minutes from :05 to :55.
+    - cron: "5,15,25,35,45,55 14 * * *"
+      timezone: "Asia/Tokyo"
+    - cron: "5,15,25,35,45,55 17 * * *"
+      timezone: "Asia/Tokyo"
+    - cron: "5,15,25,35,45,55 22 * * *"
+      timezone: "Asia/Tokyo"
   workflow_dispatch:
     inputs:
       slot:
@@ -45,10 +47,10 @@ jobs:
 
           schedule = os.environ.get("SCHEDULE", "")
           if schedule:
-              hour_utc = int(schedule.split()[1])
-              slot = {5: "14", 8: "17", 13: "22"}.get(hour_utc)
+              hour_jst = int(schedule.split()[1])
+              slot = {14: "14", 17: "17", 22: "22"}.get(hour_jst)
               if slot is None:
-                  raise SystemExit(f"Unexpected scheduled UTC hour: {hour_utc}")
+                  raise SystemExit(f"Unexpected scheduled JST hour: {hour_jst}")
           else:
               slot = os.environ.get("MANUAL_SLOT") or "17"
 
