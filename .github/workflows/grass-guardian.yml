@@ -34,6 +34,15 @@ jobs:
       - name: Install dependencies
         run: python -m pip install -r requirements.txt
 
+      - name: Log scheduled trigger details
+        if: github.event_name == 'schedule'
+        env:
+          SCHEDULE: ${{ github.event.schedule }}
+        run: |
+          echo "Scheduled cron: $SCHEDULE"
+          echo "Runner UTC: $(date -u '+%Y-%m-%d %H:%M:%S %Z')"
+          echo "Runner JST: $(TZ=Asia/Tokyo date '+%Y-%m-%d %H:%M:%S %Z')"
+
       - name: Determine Japan time slot
         id: slot
         env:
