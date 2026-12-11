@@ -55,26 +55,30 @@ jobs:
           from zoneinfo import ZoneInfo
 
           schedule = os.environ.get("SCHEDULE", "")
+          now = datetime.now(ZoneInfo("Asia/Tokyo"))
           if schedule:
               hour_jst = int(schedule.split()[1])
               slot = {14: "14", 17: "17", 22: "22"}.get(hour_jst)
               if slot is None:
                   raise SystemExit(f"Unexpected scheduled JST hour: {hour_jst}")
+              should_run = now.hour == hour_jst
           else:
               slot = os.environ.get("MANUAL_SLOT") or "17"
+              should_run = True
 
-          today_jst = datetime.now(ZoneInfo("Asia/Tokyo")).date().isoformat()
+          today_jst = now.date().isoformat()
           print(f"slot={slot}")
           print(f"jst_date={today_jst}")
+          print(f"should_run={'true' if should_run else 'false'}")
           PY
 
       - name: Prepare reminder state
-        if: github.event_name == 'schedule'
+        if: github.event_name == 'schedule' && steps.slot.outputs.should_run == 'true'
         run: mkdir -p .guardian-state
 
       - name: Restore reminder state
         id: reminder-state
-        if: github.event_name == 'schedule'
+        if: github.event_name == 'schedule' && steps.slot.outputs.should_run == 'true'
         uses: actions/cache/restore@v4
         with:
           path: .guardian-state
@@ -82,7 +86,7 @@ jobs:
 
       - name: Check today's contributions and notify if needed
         id: run-guardian
-        if: github.event_name != 'schedule' || steps.reminder-state.outputs.cache-hit != 'true'
+        if: github.event_name != 'schedule' || (steps.slot.outputs.should_run == 'true' && steps.reminder-state.outputs.cache-hit != 'true')
         env:
           GRASS_GITHUB_TOKEN: ${{ secrets.GRASS_GITHUB_TOKEN }}
           GMAIL_ADDRESS: ${{ secrets.GMAIL_ADDRESS }}
@@ -93,11 +97,11 @@ jobs:
         run: python guardian.py
 
       - name: Mark scheduled slot complete
-        if: github.event_name == 'schedule' && steps.run-guardian.outcome == 'success' && steps.reminder-state.outputs.cache-hit != 'true'
+        if: github.event_name == 'schedule' && steps.slot.outputs.should_run == 'true' && steps.run-guardian.outcome == 'success' && steps.reminder-state.outputs.cache-hit != 'true'
         run: touch .guardian-state/complete
 
       - name: Save reminder state
-        if: github.event_name == 'schedule' && steps.run-guardian.outcome == 'success' && steps.reminder-state.outputs.cache-hit != 'true'
+        if: github.event_name == 'schedule' && steps.slot.outputs.should_run == 'true' && steps.run-guardian.outcome == 'success' && steps.reminder-state.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: .guardian-state
